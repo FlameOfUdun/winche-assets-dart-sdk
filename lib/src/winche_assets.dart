@@ -47,6 +47,9 @@ final class WincheAssetsSettings {
 }
 
 /// A file of the release: where it is in the folder, its content's SHA-256, size and type.
+/// A download's progress: the bytes [received] so far, of [total] (the file's size).
+typedef AssetProgress = void Function(int received, int total);
+
 final class AssetEntry {
   /// Creates an entry.
   const AssetEntry({required this.path, required this.hash, required this.size, required this.mimeType});
@@ -288,16 +291,18 @@ final class WincheAssets extends WincheService implements WincheSessionConsumer 
   /// The paths in the release, or those matching [pattern] (`translations/*.json`).
   Future<List<String>> paths([String pattern = '**']) async => (await _current()).pathsMatching(pattern);
 
-  /// [path]'s bytes: from the device, or downloaded (and kept) on first use.
-  Future<Uint8List> bytes(String path) async {
+  /// [path]'s bytes: from the device, or downloaded (and kept) on first use. [onProgress] hears the download's bytes
+  /// so far and the file's size (all of it at once when it's on the device already).
+  Future<Uint8List> bytes(String path, {AssetProgress? onProgress}) async {
     final entry = await _entry(path);
     final store = await _open();
     final bytes = await store.readContent(entry.hash);
     if (bytes != null) {
+      onProgress?.call(entry.size, entry.size);
       await _touch(entry.hash);
       return bytes;
     }
-    await _fetch(_release!, entry);
+    await _fetch(_release!, entry, onProgress);
     return (await store.readContent(entry.hash))!;
   }
 
@@ -308,14 +313,19 @@ final class WincheAssets extends WincheService implements WincheSessionConsumer 
   Future<Object?> json(String path) async => jsonDecode(await text(path));
 
   /// [path] as a file on this device (for players and viewers that take a path). Needs a folder
-  /// (`WincheOptions.directoryResolver`): not on the web.
-  Future<AssetFile> file(String path) async {
+  /// (`WincheOptions.directoryResolver`): not on the web. [onProgress] hears the download's bytes so far and the
+  /// file's size (all of it at once when it's on the device already).
+  Future<AssetFile> file(String path, {AssetProgress? onProgress}) async {
     final entry = await _entry(path);
     final store = await _open();
     if (!store.durable) {
       throw UnsupportedError('Assets are kept in memory here (the web, or no directoryResolver): read them with bytes().');
     }
-    if (!await store.hasContent(entry.hash)) await _fetch(_release!, entry);
+    if (!await store.hasContent(entry.hash)) {
+      await _fetch(_release!, entry, onProgress);
+    } else {
+      onProgress?.call(entry.size, entry.size);
+    }
     await _touch(entry.hash);
     return AssetFile(entry: entry, localPath: (await store.contentPath(entry.hash))!);
   }
@@ -353,11 +363,17 @@ final class WincheAssets extends WincheService implements WincheSessionConsumer 
 
   // ----- downloads ------------------------------------------------------------------------------
 
-  /// Downloads [entry]'s content once, however many ask for it at the same time.
-  Future<void> _fetch(AssetRelease release, AssetEntry entry) =>
-      _inFlight[entry.hash] ??= _download(release, entry).whenComplete(() {
-        _inFlight.remove(entry.hash);   // not returned: it's this very future, which would wait on itself
-      });
+  /// Who hears each download's progress (by content hash), while it runs.
+  final _listeners = <String, List<AssetProgress>>{};
+
+  /// Downloads [entry]'s content once, however many ask for it at the same time; each [onProgress] hears it.
+  Future<void> _fetch(AssetRelease release, AssetEntry entry, [AssetProgress? onProgress]) {
+    if (onProgress != null) (_listeners[entry.hash] ??= []).add(onProgress);
+    return _inFlight[entry.hash] ??= _download(release, entry).whenComplete(() {
+      _inFlight.remove(entry.hash);   // not returned: it's this very future, which would wait on itself
+      _listeners.remove(entry.hash);
+    });
+  }
 
   Future<void> _download(AssetRelease release, AssetEntry entry) async {
     final store = await _open();
@@ -371,7 +387,15 @@ final class WincheAssets extends WincheService implements WincheSessionConsumer 
       final streamed = await app.http.stream(url != null
           ? WincheRequest.get(Uri.parse(url), auth: WincheRequestAuth.none, timeout: timeout * 10, service: serviceId)
           : WincheRequest.get(_url(file), timeout: timeout * 10, service: serviceId, session: _session));
-      await store.writeContent(entry.hash, streamed.body, (_, digest) {
+      var received = 0;
+      final body = streamed.body.map((chunk) {
+        received += chunk.length;
+        for (final listener in [...?_listeners[entry.hash]]) {
+          listener(received, entry.size);
+        }
+        return chunk;
+      });
+      await store.writeContent(entry.hash, body, (_, digest) {
         if (digest != entry.hash) {
           throw WincheAssetsException(WincheErrorCode.dataLoss, '${entry.path} arrived different from what was published (incomplete?).');
         }

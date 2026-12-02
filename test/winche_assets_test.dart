@@ -31,33 +31,46 @@ class _Server {
 
   String get etag => '"$release-${listings.length}"';
 
-  MockClient get client => MockClient((r) async {
-        requests.add(r);
-        if (offline) throw http.ClientException('offline');
-        final who = (r.headers['authorization'] ?? '').contains('staff') ? 'staff' : '';
-        final path = r.url.path;
-        if (r.url.host == 'bucket.example.com') return http.Response(contents[path.substring(1)]!, 200);
-        if (path.startsWith('/assets/v1/channels/')) {
-          final files = listings[who] ?? listings['']!;
-          final tag = '"$release-${files.keys.join(',')}"';
-          if (r.headers['if-none-match'] == tag) return http.Response('', 304);
-          return http.Response(
-              jsonEncode({
-                'channel': 'production', 'release': release, 'publishedAt': '2026-11-16T10:00:00Z',
-                'files': [for (final e in files.entries) {'path': e.key, 'hash': _hash(e.value), 'size': utf8.encode(e.value).length, 'mimeType': 'application/json'}],
-              }),
-              200,
-              headers: {'etag': tag});
-        }
-        final m = RegExp(r'^/assets/v1/releases/(\d+)/files/(.+)$').firstMatch(path)!;
-        final file = Uri.decodeComponent(m.group(2)!);
-        final text = (listings[who] ?? listings['']!)[file];
-        if (text == null) return http.Response(jsonEncode({'error': {'code': 'not-found', 'message': 'no'}}), 404);
-        if (r.url.queryParameters['link'] == 'true') {
-          return http.Response(jsonEncode({'url': link ? 'https://bucket.example.com/${_hash(text)}' : null}), 200);
-        }
-        return http.Response(text, 200);
+  /// Like [client], but each answer's body arrives in two chunks (the first two bytes, then the rest).
+  MockClient get chunkedClient => MockClient.streaming((base, body) async {
+        final r = http.Request(base.method, base.url)..headers.addAll(base.headers);
+        r.bodyBytes = await body.toBytes();
+        final answer = await _answer(r);
+        final bytes = answer.bodyBytes;
+        final cut = bytes.length < 2 ? bytes.length : 2;
+        return http.StreamedResponse(Stream.fromIterable([bytes.sublist(0, cut), bytes.sublist(cut)]), answer.statusCode,
+            headers: answer.headers, contentLength: bytes.length);
       });
+
+  MockClient get client => MockClient(_answer);
+
+  Future<http.Response> _answer(http.Request r) async {
+    requests.add(r);
+    if (offline) throw http.ClientException('offline');
+    final who = (r.headers['authorization'] ?? '').contains('staff') ? 'staff' : '';
+    final path = r.url.path;
+    if (r.url.host == 'bucket.example.com') return http.Response(contents[path.substring(1)]!, 200);
+    if (path.startsWith('/assets/v1/channels/')) {
+      final files = listings[who] ?? listings['']!;
+      final tag = '"$release-${files.keys.join(',')}"';
+      if (r.headers['if-none-match'] == tag) return http.Response('', 304);
+      return http.Response(
+          jsonEncode({
+            'channel': 'production', 'release': release, 'publishedAt': '2026-11-16T10:00:00Z',
+            'files': [for (final e in files.entries) {'path': e.key, 'hash': _hash(e.value), 'size': utf8.encode(e.value).length, 'mimeType': 'application/json'}],
+          }),
+          200,
+          headers: {'etag': tag});
+    }
+    final m = RegExp(r'^/assets/v1/releases/(\d+)/files/(.+)$').firstMatch(path)!;
+    final file = Uri.decodeComponent(m.group(2)!);
+    final text = (listings[who] ?? listings['']!)[file];
+    if (text == null) return http.Response(jsonEncode({'error': {'code': 'not-found', 'message': 'no'}}), 404);
+    if (r.url.queryParameters['link'] == 'true') {
+      return http.Response(jsonEncode({'url': link ? 'https://bucket.example.com/${_hash(text)}' : null}), 200);
+    }
+    return http.Response(text, 200);
+  }
 
   List<String> get paths => [for (final r in requests) r.url.path + (r.url.query.isEmpty ? '' : '?${r.url.query}')];
 }
@@ -183,6 +196,23 @@ void main() {
     final assets = start(withDirectory: false);
     expect(await assets.text('translations/en.json'), '{"hi":"Hi"}');
     expect(() => assets.file('translations/en.json'), throwsUnsupportedError);
+  });
+
+  test("file() reports its download's progress to everyone waiting on it, and a kept file's at once", () async {
+    final assets = start();
+    app.http.useClient(server.chunkedClient);
+    final first = <(int, int)>[];
+    final second = <(int, int)>[];
+    await Future.wait([
+      assets.file('videos/intro.mp4', onProgress: (received, total) => first.add((received, total))),
+      assets.file('videos/intro.mp4', onProgress: (received, total) => second.add((received, total))),
+    ]);
+    expect(first, [(2, 5), (5, 5)]);
+    expect(second, [(2, 5), (5, 5)]);
+    expect(server.paths.where((p) => p.endsWith('videos/intro.mp4')).length, 1);   // one download for both
+    final kept = <(int, int)>[];
+    await assets.bytes('videos/intro.mp4', onProgress: (received, total) => kept.add((received, total)));
+    expect(kept, [(5, 5)]);
   });
 
   test('patterns', () {

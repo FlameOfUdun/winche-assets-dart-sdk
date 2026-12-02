@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.2.0
+
+- **Download progress:** `file()` and `bytes()` take `onProgress: (received, total)`, the bytes downloaded so far and the
+  file's size. Everyone waiting on the same download hears it; a file already on the device reports all of it at once.
+
 ## 0.1.1
 
 - Needs winche_core 1.1.1: its error messages never carry a signed link's signature, a token or a password.

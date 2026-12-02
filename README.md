@@ -15,6 +15,7 @@ await assets.sync();                                      // the channel's relea
 final de = await assets.json('translations/de.json');     // from the device: offline too
 final page = await assets.text('pages/welcome.html');
 final video = await assets.file('videos/intro.mp4');      // downloaded on first use, then kept: video.localPath
+await assets.file('videos/long.mp4', onProgress: (received, total) => print('$received of $total bytes'));
 assets.releases.listen((r) => print('Release #${r.number}'));
 ```
 
