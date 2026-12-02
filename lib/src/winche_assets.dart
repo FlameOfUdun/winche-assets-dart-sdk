@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:winche_core/winche_core.dart';
 
 import 'glob.dart';
@@ -175,8 +176,19 @@ final class WincheAssets extends WincheService implements WincheSessionConsumer 
     return base.replace(path: '${base.path.replaceAll(RegExp(r'/+$'), '')}/$path', queryParameters: query);
   }
 
-  String get _who => _session?.identity.storageKey ?? 'signed-out';
+  /// Whose listing it is, on this app's server and project: the user's key there (`app.storageKeyFor`), or signed out
+  /// there. Another server's listing is never read as this one's.
+  String get _who {
+    final identity = _session?.identity;
+    if (identity != null) return app.storageKeyFor(identity);
+    final scope = app.options?.storageScope;
+    return scope == null ? 'signed-out' : 'signed-out-${sha256.convert(utf8.encode(scope)).toString().substring(0, 16)}';
+  }
+
   String get _listingRecord => 'listing-$_who-${_settings.channel}';
+
+  /// How the same listing was named before 0.3.0 (the user alone, or signed out anywhere): taken over once.
+  String get _listingRecordBefore => 'listing-${_session?.identity.storageKey ?? 'signed-out'}-${_settings.channel}';
 
   Future<AssetStore> _open() async {
     _used = true;
@@ -193,7 +205,11 @@ final class WincheAssets extends WincheService implements WincheSessionConsumer 
     if (_loadedFor == _listingRecord) return;
     final store = await _open();
     final key = _listingRecord;
-    final saved = await store.readRecord(key);
+    var saved = await store.readRecord(key);
+    if (saved == null && _listingRecordBefore != key) {
+      saved = await store.readRecord(_listingRecordBefore);
+      if (saved != null) await store.writeRecord(key, saved);
+    }
     _loadedFor = key;
     if (saved == null) {
       _release = null;

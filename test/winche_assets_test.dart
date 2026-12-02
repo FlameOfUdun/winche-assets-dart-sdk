@@ -81,10 +81,10 @@ void main() {
   late WincheApp app;
   var n = 0;
 
-  WincheAssets start({WincheAssetsSettings settings = const WincheAssetsSettings(), bool withDirectory = true}) {
+  WincheAssets start({WincheAssetsSettings settings = const WincheAssetsSettings(), bool withDirectory = true, String base = 'https://api.example.com'}) {
     app = Winche.initializeApp(
       name: 'assets-${n++}',
-      options: WincheOptions(baseUrl: Uri.parse('https://api.example.com'), directoryResolver: withDirectory ? () async => dir.path : null),
+      options: WincheOptions(baseUrl: Uri.parse(base), directoryResolver: withDirectory ? () async => dir.path : null),
     );
     app.http.useClient(server.client);
     return WincheAssets.instanceFor(app)..settings = settings;
@@ -213,6 +213,29 @@ void main() {
     final kept = <(int, int)>[];
     await assets.bytes('videos/intro.mp4', onProgress: (received, total) => kept.add((received, total)));
     expect(kept, [(5, 5)]);
+  });
+
+  test("another server's listing isn't read as this one's", () async {
+    await start().sync();
+    await Winche.deinitializeAll();
+    server.offline = true;
+    final other = start(base: 'https://other.example.com');
+    await expectLater(other.sync(), throwsA(isA<WincheAssetsException>().having((e) => e.code, 'code', WincheErrorCode.unavailable)));
+    expect(other.release, isNull);
+  });
+
+  test('a listing kept before it named the server is taken over once', () async {
+    await start().sync();
+    await Winche.deinitializeAll();
+    final records = Directory('${dir.path}/assets/records');
+    final listing = records.listSync().whereType<File>().singleWhere((f) => f.uri.pathSegments.last.startsWith('listing-'));
+    listing.renameSync('${records.path}/listing-signed-out-production.json');   // how 0.2.0 named it
+    server.offline = true;
+    final assets = start();
+    await expectLater(assets.sync(), throwsA(isA<WincheAssetsException>()));
+    expect(assets.release?.number, 1);
+    expect(await assets.text('videos/intro.mp4').then((_) => 'read', onError: (Object _) => 'not kept'), 'not kept');
+    expect(await assets.has('translations/en.json'), isTrue);
   });
 
   test('patterns', () {
