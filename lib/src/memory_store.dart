@@ -20,7 +20,7 @@ final class MemoryAssetStore implements AssetStore {
   Future<Uint8List?> readContent(String hash) async => _contents[hash];
 
   @override
-  Future<String?> contentPath(String hash) async => null;
+  Future<String?> contentPath(String hash, {String extension = ''}) async => null;
 
   @override
   Future<void> writeContent(String hash, Stream<List<int>> bytes, void Function(Uint8List? whole, String digest) verify) async {

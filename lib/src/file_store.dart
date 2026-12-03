@@ -9,7 +9,8 @@ import 'memory_store.dart';
 import 'store.dart';
 
 /// Assets in [root] (`contents/<hash>`, `records/<name>.json`): kept across restarts, written whole then moved
-/// into place, so a crash never leaves half a file under a hash.
+/// into place, so a crash never leaves half a file under a hash. A content asked for with an extension also gets a
+/// link beside it, `contents/<hash><extension>`: a name, not a copy.
 final class FileAssetStore implements AssetStore {
   FileAssetStore(String root) : _root = Directory(root);
 
@@ -32,9 +33,22 @@ final class FileAssetStore implements AssetStore {
   }
 
   @override
-  Future<String?> contentPath(String hash) async {
+  Future<String?> contentPath(String hash, {String extension = ''}) async {
     final f = _content(hash);
-    return await f.exists() ? f.path : null;
+    if (!await f.exists()) return null;
+    if (extension.isEmpty) return f.path;
+    // Beside the content (a web view may read only the file's folder), pointing at it by its relative name.
+    final named = Link('${f.path}$extension');
+    if (await FileSystemEntity.isLink(named.path)) {
+      if (await named.target() == hash) return named.path;
+      await named.delete();
+    }
+    try {
+      await named.create(hash);
+    } on FileSystemException {
+      if (!(await FileSystemEntity.isLink(named.path) && await named.target() == hash)) rethrow;   // made meanwhile
+    }
+    return named.path;
   }
 
   @override
@@ -67,6 +81,12 @@ final class FileAssetStore implements AssetStore {
   Future<void> deleteContent(String hash) async {
     final f = _content(hash);
     if (await f.exists()) await f.delete();
+    // Its names (links) go with it.
+    final dir = f.parent;
+    if (!await dir.exists()) return;
+    await for (final e in dir.list(followLinks: false)) {
+      if (e is Link && e.uri.pathSegments.last.startsWith('$hash.')) await e.delete();
+    }
   }
 
   @override
@@ -74,7 +94,7 @@ final class FileAssetStore implements AssetStore {
     final dir = Directory('${_root.path}/contents');
     if (!await dir.exists()) return {};
     final out = <String, int>{};
-    await for (final e in dir.list()) {
+    await for (final e in dir.list(followLinks: false)) {   // a content's names (links) aren't contents
       if (e is File && !e.path.endsWith('.part')) out[e.uri.pathSegments.last] = await e.length();
     }
     return out;

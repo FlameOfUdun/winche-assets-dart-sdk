@@ -343,7 +343,16 @@ final class WincheAssets extends WincheService implements WincheSessionConsumer 
       onProgress?.call(entry.size, entry.size);
     }
     await _touch(entry.hash);
-    return AssetFile(entry: entry, localPath: (await store.contentPath(entry.hash))!);
+    return AssetFile(entry: entry, localPath: (await store.contentPath(entry.hash, extension: _extensionOf(entry.path)))!);
+  }
+
+  /// [path]'s extension (`.mp4`), for the file's name: letters and digits only, or none.
+  static String _extensionOf(String path) {
+    final name = path.split('/').last;
+    final dot = name.lastIndexOf('.');
+    if (dot <= 0) return '';
+    final ext = name.substring(dot);
+    return RegExp(r'^\.[A-Za-z0-9]{1,10}$').hasMatch(ext) ? ext : '';
   }
 
   /// Whether [path]'s bytes are on this device (so reading it works offline).

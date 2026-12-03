@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 0.3.1
+
+- **`file()` is named with the asset's extension** (`…/contents/<hash>.mp4`, a link to the content, not a copy). A path
+  without one couldn't be played or shown: AVFoundation refused a video as "Cannot Open: This media format is not
+  supported" (OSStatus -12847), and web views judge a page by its name. The links go with their content when it's
+  removed, and they aren't counted as kept content.
+
 ## 0.3.0
 
 - **Listings per server:** a kept listing is named after the app's server and project as well as the user (winche_core

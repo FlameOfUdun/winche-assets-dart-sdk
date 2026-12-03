@@ -11,8 +11,9 @@ abstract interface class AssetStore {
 
   Future<Uint8List?> readContent(String hash);
 
-  /// A path to the content's bytes on this device, or null when the store isn't on disk.
-  Future<String?> contentPath(String hash);
+  /// A path to the content's bytes on this device, or null when the store isn't on disk. With [extension] (e.g.
+  /// `.mp4`) the path ends with it: players and web views decide a file's type by its name.
+  Future<String?> contentPath(String hash, {String extension = ''});
 
   /// Writes [bytes] as [hash]'s content; [verify] is called with what arrived before it's kept (throwing rejects it).
   Future<void> writeContent(String hash, Stream<List<int>> bytes, void Function(Uint8List? whole, String digest) verify);

@@ -238,6 +238,20 @@ void main() {
     expect(await assets.has('translations/en.json'), isTrue);
   });
 
+  test("file() is named with the asset's extension (players and web views go by it), without a second copy", () async {
+    final assets = start();
+    await assets.sync();
+    final video = await assets.file('videos/intro.mp4');
+    expect(video.localPath, endsWith('.mp4'));
+    expect(File(video.localPath).readAsStringSync(), 'VIDEO');
+    expect((await assets.file('videos/intro.mp4')).localPath, video.localPath);   // the same, asked again
+    expect(await assets.keptBytes(), 5);   // the name isn't kept content
+    expect((await assets.file('translations/en.json')).localPath, endsWith('.json'));
+    await assets.clearCache();
+    expect(File(video.localPath).existsSync(), isFalse);
+    expect(Link(video.localPath).existsSync(), isFalse);
+  });
+
   test('patterns', () {
     expect(matchesPattern('translations/**', 'translations/en.json'), isTrue);
     expect(matchesPattern('translations/**', 'translations/de/app.json'), isTrue);
